@@ -7,14 +7,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Checkout shared semgrep config
+        uses: actions/checkout@v4
+        with:
+          repository: Adviters/semgrep
+          ref: main
+          path: _shared_semgrep
+
       - uses: actions/setup-python@v5
-        with: { python-version: '3.11' }
+        with:
+          python-version: '3.11'
+
       - run: python -m pip install --upgrade semgrep
-      - run: |
+
+      - name: Semgrep scan
+        run: |
           semgrep scan \
-            --config .semgrep/semgrep.yml \
+            --config _shared_semgrep/.semgrep/semgrep.yml \
             --severity WARNING \
             --error \
             --sarif --output semgrep.sarif
-      - uses: github/codeql-action/upload-sarif@v3
-        with: { sarif_file: semgrep.sarif }
+
+      - name: Upload SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: semgrep.sarif
