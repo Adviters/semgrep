@@ -68,7 +68,7 @@ rules:
   - id: no-console-in-src
     message: Evitá `console.*` en código de producción (usar logger/niveles).
     severity: WARNING
-    languages: [javascript, typescript, jsx, tsx]
+    languages: [javascript, typescript, tsx]
     paths:
       include:
         - src/**
@@ -85,7 +85,7 @@ rules:
   - id: react-unsafe-html-parser
     message: Evitá parsear HTML sin sanitizar en React.
     severity: WARNING
-    languages: [javascript, typescript, jsx, tsx]
+    languages: [javascript, typescript, tsx]
     pattern: new DOMParser().parseFromString($X, "text/html")
 
   # === Importaciones grandes (performance bundle) ===
