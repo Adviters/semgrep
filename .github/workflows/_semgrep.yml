@@ -147,7 +147,7 @@ jobs:
             --config "${{ inputs.config_path }}" \
             --config p/ci --config p/owasp-top-ten --config p/secrets \
             --config p/javascript --config p/react \
-            --json > semgrep.dry.json
+            --dryrun --json > semgrep.dry.json
           echo "Total reglas:" $(jq '.rules | length' semgrep.dry.json)
           echo "Targets esperados:"
           if [ "${{ inputs.only_changed }}" = "true" ] && [ -s changed_code.txt ]; then
