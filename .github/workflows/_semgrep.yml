@@ -57,10 +57,13 @@ jobs:
       - name: Semgrep scan
         run: |
           semgrep scan \
-            --config "${{ inputs.config_path }}" \
-            --severity "${{ inputs.severity }}" \
-            --error \
-            --sarif --output semgrep.sarif
+          --config "${{ inputs.config_path }}" \
+          --config p/ci \
+          --config p/owasp-top-ten \
+          --config p/secrets \
+          --severity "${{ inputs.severity }}" \
+          --error \
+          --sarif --output semgrep.sarif
 
       - name: Upload SARIF to GitHub Security
         uses: github/codeql-action/upload-sarif@v3
