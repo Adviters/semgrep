@@ -6,7 +6,7 @@ rules:
   - id: react-dangerously-set-inner-html
     message: Evitá `dangerouslySetInnerHTML` (riesgo XSS). Usá sanitización o renderizado seguro.
     severity: ERROR
-    languages: [javascript, typescript, tsx]
+    languages: [javascript, typescript]
     pattern: <... dangerouslySetInnerHTML={...} ... />
 
   - id: dom-innerhtml-assignment
@@ -68,7 +68,7 @@ rules:
   - id: no-console-in-src
     message: Evitá `console.*` en código de producción (usar logger/niveles).
     severity: WARNING
-    languages: [javascript, typescript, tsx]
+    languages: [javascript, typescript]
     paths:
       include:
         - src/**
@@ -85,7 +85,7 @@ rules:
   - id: react-unsafe-html-parser
     message: Evitá parsear HTML sin sanitizar en React.
     severity: WARNING
-    languages: [javascript, typescript, tsx]
+    languages: [javascript, typescript]
     pattern: new DOMParser().parseFromString($X, "text/html")
 
   # === Importaciones grandes (performance bundle) ===
