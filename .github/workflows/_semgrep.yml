@@ -53,6 +53,9 @@ jobs:
         run: |
           ls -la _shared_semgrep/.semgrep || true
           test -f "${{ inputs.config_path }}"
+          
+      - name: Validate Semgrep config
+        run: semgrep --validate --config "${{ inputs.config_path }}"
 
       - name: Semgrep scan
         run: |
