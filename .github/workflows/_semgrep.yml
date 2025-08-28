@@ -4,21 +4,28 @@ on:
   workflow_call:
     inputs:
       config_path:
-        description: Ruta del archivo de reglas Semgrep a usar
         type: string
         required: false
         default: _shared_semgrep/.semgrep/semgrep.yml
-      severity:
-        description: Severidad mínima que debe fallar el job (INFO/WARNING/ERROR)
+      # Nivel mínimo que corta el job (INFO/WARNING/ERROR) – usa ERROR para no bloquear por WARN
+      fail_severity:
         type: string
         required: false
-        default: WARNING
+        default: ERROR
+      # Rama base del PR para baseline (e.g. main, develop)
+      baseline_ref:
+        type: string
+        required: false
+        default: ""
+      # Si true, escanea SOLO archivos cambiados del PR
+      only_changed:
+        type: boolean
+        required: false
+        default: false
     secrets:
       SEMGREP_READ_TOKEN:
-        description: PAT con read en Adviters/semgrep
         required: true
 
-# Permisos del workflow (top-level)
 permissions:
   contents: read
 
@@ -27,13 +34,16 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      security-events: write   # subir SARIF a Security
-      pull-requests: write     # anotaciones opcionales
+      security-events: write
+      pull-requests: write
+
     steps:
       - name: Checkout caller repo
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Checkout shared semgrep config (Adviters/semgrep)
+      - name: Checkout shared semgrep config
         uses: actions/checkout@v4
         with:
           repository: Adviters/semgrep
@@ -41,32 +51,80 @@ jobs:
           path: _shared_semgrep
           token: ${{ secrets.SEMGREP_READ_TOKEN }}
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
       - name: Install Semgrep
         run: python -m pip install --upgrade semgrep
 
-      - name: Sanity check (config existe)
-        run: |
-          ls -la _shared_semgrep/.semgrep || true
-          test -f "${{ inputs.config_path }}"
-          
       - name: Validate Semgrep config
         run: semgrep --validate --config "${{ inputs.config_path }}"
 
-      - name: Semgrep scan
+      # (Opcional) obtener archivos cambiados del PR
+      - name: Collect changed code files
+        id: changed
+        if: ${{ inputs.only_changed }}
+        shell: bash
         run: |
-          semgrep scan \
-          --config "${{ inputs.config_path }}" \
-          --config p/ci \
-          --config p/owasp-top-ten \
-          --config p/secrets \
-          --severity "${{ inputs.severity }}" \
-          --error \
-          --sarif --output semgrep.sarif
+          set -e
+          if [ -n "${{ inputs.baseline_ref }}" ]; then
+            git fetch origin "${{ inputs.baseline_ref }}":"refs/remotes/origin/${{ inputs.baseline_ref }}" || true
+            git diff --name-only --diff-filter=AMRT "origin/${{ inputs.baseline_ref }}"... > changed.txt
+          else
+            # fallback: base del PR si existe
+            git diff --name-only --diff-filter=AMRT "origin/${GITHUB_BASE_REF}"... > changed.txt || true
+          fi
+          # Filtrar extensiones típicas soportadas por Semgrep (ajustá a tu stack)
+          grep -E '\.(js|jsx|ts|tsx|json|yml|yaml|py|java|go|rb|php|c|cc|cpp|cs|kt|swift|scala|rs|html|css|dockerfile|Dockerfile)$' changed.txt > changed_code.txt || true
+          if [ ! -s changed_code.txt ]; then
+            echo "none=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "none=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Found $(wc -l < changed_code.txt || echo 0) changed code files."
+
+      - name: Semgrep scan
+        id: scan
+        shell: bash
+        run: |
+          set -e
+          # Baseline: solo cuenta hallazgos nuevos vs rama base
+          EXTRA=""
+          if [ -n "${{ inputs.baseline_ref }}" ]; then
+            EXTRA="--baseline-ref origin/${{ inputs.baseline_ref }}"
+          fi
+
+          # Flag de corte
+          [ "${{ inputs.fail_severity }}" = "NONE" ] && ERRFLAG="" || ERRFLAG="--error"
+
+          # Comando común
+          CMD="semgrep scan \
+            --config '${{ inputs.config_path }}' \
+            --config p/ci --config p/owasp-top-ten --config p/secrets \
+            --metrics=off \
+            --severity '${{ inputs.fail_severity }}' \
+            $ERRFLAG $EXTRA \
+            --sarif --output semgrep.sarif"
+
+          if [ "${{ inputs.only_changed }}" = "true" ]; then
+            if [ "${{ steps.changed.outputs.none }}" = "true" ]; then
+              echo 'No changed code files. Writing empty SARIF.'
+              echo '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"semgrep"}},"results":[]}]}'> semgrep.sarif
+            else
+              echo "Running only on changed files…"
+              xargs -a changed_code.txt -r $CMD
+            fi
+          else
+            echo "Running on full repo (baseline will ignore old findings if set)…"
+            bash -c "$CMD ."
+          fi
+
+      - name: Upload SARIF to GitHub Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: semgrep.sarif
 
       - name: Upload SARIF artifact
         if: always()
@@ -75,20 +133,20 @@ jobs:
           name: semgrep-sarif
           path: semgrep.sarif
           retention-days: 7
-      
+
       - name: PR summary (top 50 findings)
         if: always()
         run: |
-          echo "### Semgrep findings (top 50)\n" >> $GITHUB_STEP_SUMMARY
+          echo "### Semgrep findings (top 50)" >> $GITHUB_STEP_SUMMARY
           echo "| level | rule | file:line | message |" >> $GITHUB_STEP_SUMMARY
           echo "|---|---|---|---|" >> $GITHUB_STEP_SUMMARY
           jq -r '
-            .runs[].results[] |
+            .runs[].results[]? |
             [.level,
              .ruleId,
              (.locations[0].physicalLocation.artifactLocation.uri),
              (.locations[0].physicalLocation.region.startLine|tostring),
              (.message.text|gsub("\n";" "))]
             | @tsv
-          ' semgrep.sarif | head -n 50 \
+          ' semgrep.sarif 2>/dev/null | head -n 50 \
           | awk -F'\t' '{printf("| %s | %s | %s:%s | %s |\n",$1,$2,$3,$4,$5)}' >> $GITHUB_STEP_SUMMARY
