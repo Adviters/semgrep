@@ -1,79 +1,75 @@
-Reusable: Semgrep (code scan en PRs)
+# ♻️ Reusable · Semgrep (escaneo de código en PRs)
 
-Workflow reutilizable para correr Semgrep en Pull Requests.
-Incluye reglas community + packs para JS/TS/React, soporta baseline para revisar solo cambios, publica comentario en el PR, genera summary con el “top 50”, adjunta artifact SARIF y falla el job según el umbral que elijas.
+Workflow reutilizable para correr **Semgrep** en Pull Requests.  
+Incluye reglas community + packs para **JS/TS/React**, soporta **baseline** (revisar solo cambios), publica **comentario en el PR**, genera **summary** (top 50), adjunta **artifact SARIF** y corta el job según el **umbral** que elijas.
 
-¿Qué hace?
+---
 
-(Opcional) Detecta los archivos cambiados del PR respecto a la rama base.
+## 🚀 Qué hace
 
-Resuelve baseline (--baseline-ref o --baseline-commit).
+- Detecta los **archivos cambiados** del PR (opcional).
+- Resuelve **baseline** (`--baseline-ref` o `--baseline-commit`).
+- Ejecuta `semgrep scan` con:
+  - tu config central (default: `_shared_semgrep/.semgrep/semgrep.yml`);
+  - packs: `p/ci`, `p/owasp-top-ten`, `p/secrets`, `p/javascript`, `p/react`;
+  - severidad de **reporte**: `INFO` (para ver todo en el summary/comentario).
+- Publica resultados:
+  - 💬 **Comentario** en el PR,
+  - ✅ **Summary** en *Checks* (top 50),
+  - 📦 **Artifact** `semgrep-sarif`,
+  - 🛡️ (si aplica) **Code scanning** en *Security*.
+- 🔒 **Gate** del pipeline por umbral (`ERROR`, `WARNING`, `NONE`).
 
-Ejecuta semgrep scan con:
+---
 
-tu config central (_shared_semgrep/.semgrep/semgrep.yml por default),
+## ✅ Requisitos
 
-packs: p/ci, p/owasp-top-ten, p/secrets, p/javascript, p/react,
+- **PAT** con lectura al repo de reglas compartidas (ej. `Adviters/semgrep`) guardado como **`SEMGREP_READ_TOKEN`** (repo/ambiente/org).  
+  Alcance sugerido: `repo:read`.
+- Archivo de reglas por defecto en el repo compartido:
+  - `_shared_semgrep/.semgrep/semgrep.yml` (personalizable vía `config_path`).
 
-severidad de reporte: INFO (así ves todo en el summary/comentario).
+> En repos **privados** sin GHAS, el upload a *Code scanning* se salta sin romper el pipeline. Igual tendrás comentario, summary y artifact.
 
-Publica:
+---
 
-Comentario en el PR con los hallazgos,
+## 🔧 Inputs
 
-Summary en la pestaña Checks (top 50),
+| Input           | Tipo    | Default                                | Descripción |
+|-----------------|---------|----------------------------------------|-------------|
+| `config_path`   | string  | `_shared_semgrep/.semgrep/semgrep.yml` | Ruta a la config de Semgrep (en el workspace del job). |
+| `fail_severity` | string  | `ERROR`                                 | Umbral que **frena** el job: `ERROR`, `WARNING`, `NONE`. |
+| `baseline_ref`  | string  | `""`                                    | Rama base para baseline (`--baseline-ref origin/<rama>`). Si vacío, usa `github.base_ref`; si tampoco existe, no usa baseline. |
+| `only_changed`  | boolean | `true`                                  | Si `true`, corre solo archivos cambiados; si no hay cambios o es `false`, hace **full scan**. |
 
-Artifact semgrep-sarif.
+> La decisión final “solo cambios vs full scan” se basa en la **existencia de `changed_code.txt`**. Si `only_changed: true` pero no hubo cambios, corre **full scan**.
 
-(Si el repo es público o tenés GHAS) sube el SARIF a Code scanning.
+---
 
-Gate del pipeline por umbral (ERROR, WARNING o NONE).
+## 🔐 Permisos requeridos
 
-Requisitos
-
-PAT con acceso de lectura al repo de reglas compartidas (Adviters/semgrep).
-
-Guardalo como secreto SEMGREP_READ_TOKEN en el repo/ambiente/organización.
-
-Alcance sugerido del PAT: repo:read.
-
-Este workflow asume que en el repo compartido existe el archivo:
-
-_shared_semgrep/.semgrep/semgrep.yml (puede cambiarse por input).
-
-No necesitás GHAS. Si el repo es privado sin GHAS, el paso “Upload SARIF to GitHub Security” se salta sin romper el pipeline. Igual verás el comentario, summary y el artifact.
-
-Inputs
-Input	Tipo	Default	Descripción
-config_path	string	_shared_semgrep/.semgrep/semgrep.yml	Ruta a tu config Semgrep (en el workspace del job).
-fail_severity	string	ERROR	Umbral que corta el job: ERROR, WARNING, NONE.
-baseline_ref	string	""	Rama base para baseline (--baseline-ref origin/<rama>). Si va vacío, usa github.base_ref del PR; si tampoco existe, no usa baseline.
-only_changed	boolean	true	Si true, corre solo sobre archivos cambiados; si no hay cambios o es false, hace full scan.
-
-Nota: La decisión final de “solo cambiados vs. full scan” se hace por la existencia de changed_code.txt. Si only_changed: true y no hubo cambios, se hace full scan.
-
-Permisos que requiere el job
+```yaml
 permissions:
   contents: read
   actions: read
   pull-requests: write   # para comentar en el PR
   issues: write          # el action usa scope de issues para PRs
   checks: write          # para el summary
-  security-events: write # solo tiene efecto si el repo es público o con GHAS
+  security-events: write # solo tiene efecto si el repo es público / GHAS
+```
 
-Cómo usarlo en tu repo (caller)
+---
 
-Crea .github/workflows/semgrep.yml en tu repo de aplicación:
+## 🧩 Cómo usarlo (caller)
 
+Creá `.github/workflows/semgrep.yml` en tu repo **de aplicación**:
+
+```yaml
 name: Semgrep (PRs)
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-  # Opcional: filtrar paths que disparan el workflow
-  # paths:
-  #   - "src/**"
-  #   - ".github/workflows/semgrep.yml"
 
 concurrency:
   group: semgrep-${{ github.event.pull_request.head.repo.full_name }}-${{ github.event.pull_request.head.ref }}
@@ -93,45 +89,43 @@ jobs:
     secrets:
       SEMGREP_READ_TOKEN: ${{ secrets.SEMGREP_READ_TOKEN }}
     with:
-      # Valores recomendados “día a día”:
+      # Uso diario (ruido bajo)
       fail_severity: ERROR
       baseline_ref: ${{ github.base_ref }}
       only_changed: true
 
-      # Para una corrida de diagnóstico / full-scan:
+      # — Diagnóstico / full scan (temporal) —
       # fail_severity: WARNING
       # baseline_ref: ""
       # only_changed: false
+```
 
-¿Qué obtengo en cada run?
+---
 
-✅ Summary (Checks → Semgrep): tabla con top 50 findings.
+## 📦 Qué obtengo en cada run
 
-💬 Comentario en el PR con los hallazgos.
+- ✅ **Summary** (Checks → *Semgrep findings (top 50)*).
+- 💬 **Comentario** con los hallazgos en el PR.
+- 📦 **Artifact** `semgrep-sarif` descargable.
+- 🛡️ **Code scanning alerts** (solo público/GHAS).
 
-📦 Artifact semgrep-sarif descargable.
+---
 
-🛡️ Code scanning alerts (solo público o GHAS).
+## 🛠️ Personalización de reglas
 
-Personalización de reglas
+- Mantené tus reglas en el repo compartido (default `/_shared_semgrep/.semgrep/semgrep.yml`).
+- Podés cambiar la ruta con `config_path`.
+- Dentro del YAML podés:
+  - ajustar severidades,
+  - `paths.include` / `paths.exclude`,
+  - sumar reglas para otros lenguajes.
 
-Mantené tus reglas en Adviters/semgrep (por defecto se usa _shared_semgrep/.semgrep/semgrep.yml).
+Ejemplo mini (JS/TS):
 
-Podés cambiar la ruta con el input config_path.
-
-Dentro de tu YAML de reglas podés:
-
-subir/bajar severidades,
-
-fijar paths.include / paths.exclude,
-
-añadir reglas para otros lenguajes.
-
-Ejemplo mínimo de reglas JS/TS:
-
+```yaml
 rules:
   - id: no-eval
-    message: No uses eval (seguridad/performance).
+    message: No uses eval.
     severity: ERROR
     languages: [javascript, typescript]
     pattern: eval(...)
@@ -154,6 +148,64 @@ rules:
       - pattern: console.warn(...)
       - pattern: console.error(...)
       - pattern: console.debug(...)
+```
 
+Ignorar puntual: `// nosemgrep` o `// nosemgrep: rule-id`.
 
-Ignorar puntualmente: // nosemgrep o // nosemgrep: rule-id.
+---
+
+## 🧪 Prueba rápida (smoke test)
+
+Agregá un archivo nuevo en el PR: `src/SemgrepDemo.tsx`
+
+```tsx
+export function SemgrepDemo({ html }: { html: string }) {
+  console.log('debug');             // WARNING
+  fetch('http://example.com');      // WARNING (HTTP)
+  // @ts-ignore
+  eval('2 + 2');                    // ERROR
+  const el = document.getElementById('app');
+  if (el) el.innerHTML = html;      // ERROR
+  return <div dangerouslySetInnerHTML={{ __html: html }} />; // ERROR
+}
+```
+
+Con `only_changed: true` debería reportarlo; si no, corré una vez en **full scan** (ver inputs).
+
+---
+
+## 🧭 Tips
+
+- **Solo cambios + baseline** reduce ruido en PRs.  
+  Si ves “Rules run: 1 / Targets: 1” aun con cambios, probá una corrida **full scan** temporal.
+- ¿Mucho ruido? Dejá `fail_severity: ERROR` o ajustá reglas/paths.
+- ¿Infra (Docker/K8s/Terraform)? Sumá packs en la config central.
+
+---
+
+## ❗ Problemas comunes
+
+- **`Resource not accessible by integration`** al subir SARIF:  
+  Repo privado sin GHAS → es esperado; el paso se ignora. El resto funciona (summary/comentario/artifact).
+
+- **“Rules run: 1 / Targets: 1”** aun con el archivo de prueba:  
+  Forzá:
+  ```yaml
+  with:
+    fail_severity: WARNING
+    baseline_ref: ""
+    only_changed: false
+  ```
+  y confirmá que el log diga **“Running on full repo…”** con **>160 rules**.
+
+- **`--validate` falla (no encuentra config)**:  
+  Revisá `config_path` y el checkout del repo de reglas con `SEMGREP_READ_TOKEN`.
+
+---
+
+## 🧰 Mantenimiento
+
+- Semgrep se instala con `pip` (`semgrep>=1.73.0`).  
+  Si querés fijar una versión exacta, ajustá esa línea del workflow.
+- Packs incluidos por defecto: `p/ci`, `p/owasp-top-ten`, `p/secrets`, `p/javascript`, `p/react`.  
+  Podés sumar/quitar packs en el step de escaneo del reusable.
