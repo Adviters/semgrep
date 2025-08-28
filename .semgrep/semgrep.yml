@@ -6,7 +6,7 @@ rules:
   - id: react-dangerously-set-inner-html
     message: Evitá `dangerouslySetInnerHTML` (riesgo XSS). Usá sanitización o renderizado seguro.
     severity: ERROR
-    languages: [javascript, typescript, jsx, tsx]
+    languages: [javascript, typescript, tsx]
     pattern: <... dangerouslySetInnerHTML={...} ... />
 
   - id: dom-innerhtml-assignment
