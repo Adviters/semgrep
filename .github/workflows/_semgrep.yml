@@ -1,12 +1,19 @@
-name: semgrep
-on:
-  workflow_call:
+# .github/workflows/_semgrep.yml
+name: _semgrep
+on: { workflow_call: {} }
+
+permissions:
+  contents: read
 
 jobs:
   run:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4   # checkout del repo caller
 
       - name: Checkout shared semgrep config
         uses: actions/checkout@v4
@@ -14,10 +21,10 @@ jobs:
           repository: Adviters/semgrep
           ref: main
           path: _shared_semgrep
+          token: ${{ secrets.SEMGREP_READ_TOKEN }}  # <-- clave
 
       - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
+        with: { python-version: '3.11' }
 
       - run: python -m pip install --upgrade semgrep
 
@@ -29,7 +36,5 @@ jobs:
             --error \
             --sarif --output semgrep.sarif
 
-      - name: Upload SARIF
-        uses: github/codeql-action/upload-sarif@v3
-        with:
-          sarif_file: semgrep.sarif
+      - uses: github/codeql-action/upload-sarif@v3
+        with: { sarif_file: semgrep.sarif }
