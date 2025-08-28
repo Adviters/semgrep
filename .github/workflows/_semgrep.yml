@@ -116,7 +116,6 @@ jobs:
             echo "flags=" >> "$GITHUB_OUTPUT"
           fi
 
-      # === ESCANEO principal (decide por presencia de changed_code.txt) ===
       - name: Semgrep scan (report)
         id: scan
         shell: bash
@@ -128,13 +127,16 @@ jobs:
             --config p/owasp-top-ten
             --config p/secrets
             --config p/javascript
+            --config p/react
             --config p/typescript
             --config p/security-audit
             --config p/nodejs
-            --config p/react
             --metrics=off
-            --severity INFO
+            --severity ERROR
+            --error
+            --strict
             --sarif --output semgrep.sarif
+            --json --output semgrep.json
           )
           # Baseline si corresponde
           if [ -n "${{ steps.bl.outputs.flags }}" ]; then
