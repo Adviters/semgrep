@@ -140,6 +140,21 @@ jobs:
             echo "Running on full repo…"
             bash -lc "$CMD ."
           fi
+      - name: contar reglas cargadas y targets
+        run: |
+          echo "Reglas (packs + config):"
+          semgrep scan \
+            --config "${{ inputs.config_path }}" \
+            --config p/ci --config p/owasp-top-ten --config p/secrets \
+            --config p/javascript --config p/react \
+            --dry-run --json > semgrep.dry.json
+          echo "Total reglas:" $(jq '.rules | length' semgrep.dry.json)
+          echo "Targets esperados:"
+          if [ "${{ inputs.only_changed }}" = "true" ] && [ -s changed_code.txt ]; then
+            cat changed_code.txt
+          else
+            git ls-files | grep -E '\.(js|jsx|ts|tsx)$' || true
+          fi
 
       # subir a Security sólo si el repo NO es privado (o si tienen GHAS)
       - name: Upload SARIF to GitHub Security
