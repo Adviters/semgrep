@@ -71,12 +71,11 @@ rules:
     severity: WARNING
     languages: [javascript, typescript]
     paths:
-      include:
-        - src/**
+      include: ["/src/**"]
       exclude:
-        - src/**/__tests__/**
-        - src/**/*.spec.*
-        - src/**/*.test.*
+        - "/src/**/__tests__/**"
+        - "/src/**/*.spec.*"
+        - "/src/**/*.test.*"
     pattern-either:
       - pattern: console.log(...)
       - pattern: console.error(...)
