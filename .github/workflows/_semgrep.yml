@@ -136,7 +136,6 @@ jobs:
             --error
             --strict
             --sarif --output semgrep.sarif
-            --json --output semgrep.json
           )
           # Baseline si corresponde
           if [ -n "${{ steps.bl.outputs.flags }}" ]; then
