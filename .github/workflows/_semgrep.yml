@@ -128,6 +128,9 @@ jobs:
             --config p/owasp-top-ten
             --config p/secrets
             --config p/javascript
+            --config p/typescript
+            --config p/security-audit
+            --config p/nodejs
             --config p/react
             --metrics=off
             --severity INFO
