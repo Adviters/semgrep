@@ -7,17 +7,17 @@ on:
         type: string
         required: false
         default: _shared_semgrep/.semgrep/semgrep.yml
-      # Nivel mínimo que corta el job (INFO/WARNING/ERROR) – usa ERROR para no bloquear por WARN
+      # Nivel que corta el job (INFO/WARNING/ERROR/NONE)
       fail_severity:
         type: string
         required: false
         default: ERROR
-      # Rama base del PR para baseline (e.g. main, develop)
+      # Rama base para baseline (ej.: main/develop). Si no viene, usa github.base_ref.
       baseline_ref:
         type: string
         required: false
         default: ""
-      # Si true, escanea SOLO archivos cambiados del PR
+      # Escanear solo archivos cambiados en el PR
       only_changed:
         type: boolean
         required: false
@@ -43,7 +43,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Checkout shared semgrep config
+      - name: Checkout shared semgrep config (Adviters/semgrep)
         uses: actions/checkout@v4
         with:
           repository: Adviters/semgrep
@@ -51,73 +51,92 @@ jobs:
           path: _shared_semgrep
           token: ${{ secrets.SEMGREP_READ_TOKEN }}
 
-      - uses: actions/setup-python@v5
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
       - name: Install Semgrep
-        run: python -m pip install --upgrade semgrep
+        run: python -m pip install --upgrade "semgrep>=1.73.0"
 
       - name: Validate Semgrep config
         run: semgrep --validate --config "${{ inputs.config_path }}"
 
-      # (Opcional) obtener archivos cambiados del PR
+      # Solo si queremos escanear archivos cambiados
       - name: Collect changed code files
         id: changed
         if: ${{ inputs.only_changed }}
         shell: bash
         run: |
           set -e
-          if [ -n "${{ inputs.baseline_ref }}" ]; then
-            git fetch origin "${{ inputs.baseline_ref }}":"refs/remotes/origin/${{ inputs.baseline_ref }}" || true
-            git diff --name-only --diff-filter=AMRT "origin/${{ inputs.baseline_ref }}"... > changed.txt
+          BASE="${{ inputs.baseline_ref }}"
+          if [ -z "$BASE" ]; then BASE="${GITHUB_BASE_REF}"; fi
+          if [ -n "$BASE" ]; then
+            git fetch origin "$BASE":"refs/remotes/origin/$BASE" || true
+            git diff --name-only --diff-filter=AMRT "origin/$BASE"... > changed.txt || true
           else
-            # fallback: base del PR si existe
-            git diff --name-only --diff-filter=AMRT "origin/${GITHUB_BASE_REF}"... > changed.txt || true
+            git diff --name-only --diff-filter=AMRT HEAD~1...HEAD > changed.txt || true
           fi
-          # Filtrar extensiones típicas soportadas por Semgrep (ajustá a tu stack)
-          grep -E '\.(js|jsx|ts|tsx|json|yml|yaml|py|java|go|rb|php|c|cc|cpp|cs|kt|swift|scala|rs|html|css|dockerfile|Dockerfile)$' changed.txt > changed_code.txt || true
+          # Filtrar extensiones típicas (ajustá a tu stack)
+          grep -E '\.(js|jsx|ts|tsx|json|ya?ml|py|java|go|rb|php|c|cc|cpp|cs|kt|swift|scala|rs|html|css|dockerfile|Dockerfile)$' changed.txt > changed_code.txt || true
           if [ ! -s changed_code.txt ]; then
             echo "none=true" >> "$GITHUB_OUTPUT"
           else
             echo "none=false" >> "$GITHUB_OUTPUT"
+            echo "Changed files:"; cat changed_code.txt
           fi
-          echo "Found $(wc -l < changed_code.txt || echo 0) changed code files."
+
+      - name: Resolve baseline flags
+        id: bl
+        shell: bash
+        run: |
+          set -e
+          BASE="${{ inputs.baseline_ref }}"
+          if [ -z "$BASE" ]; then BASE="${GITHUB_BASE_REF}"; fi
+          if [ -z "$BASE" ]; then
+            echo "flags=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git fetch origin "$BASE":"refs/remotes/origin/$BASE" || true
+          MB="$(git merge-base HEAD "origin/$BASE" || echo "")"
+
+          if semgrep scan --help 2>&1 | grep -q -- '--baseline-ref'; then
+            echo "flags=--baseline-ref origin/$BASE" >> "$GITHUB_OUTPUT"
+          elif [ -n "$MB" ]; then
+            echo "flags=--baseline-commit $MB" >> "$GITHUB_OUTPUT"
+          else
+            echo "flags=" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Semgrep scan
         id: scan
         shell: bash
         run: |
           set -e
-          # Baseline: solo cuenta hallazgos nuevos vs rama base
-          EXTRA=""
-          if [ -n "${{ inputs.baseline_ref }}" ]; then
-            EXTRA="--baseline-ref origin/${{ inputs.baseline_ref }}"
-          fi
-
-          # Flag de corte
           [ "${{ inputs.fail_severity }}" = "NONE" ] && ERRFLAG="" || ERRFLAG="--error"
+          BASELINE_FLAGS='${{ steps.bl.outputs.flags }}'
 
-          # Comando común
           CMD="semgrep scan \
-            --config '${{ inputs.config_path }}' \
+            --config \"${{ inputs.config_path }}\" \
             --config p/ci --config p/owasp-top-ten --config p/secrets \
             --metrics=off \
-            --severity '${{ inputs.fail_severity }}' \
-            $ERRFLAG $EXTRA \
+            --severity \"${{ inputs.fail_severity }}\" \
+            $ERRFLAG $BASELINE_FLAGS \
             --sarif --output semgrep.sarif"
 
           if [ "${{ inputs.only_changed }}" = "true" ]; then
             if [ "${{ steps.changed.outputs.none }}" = "true" ]; then
               echo 'No changed code files. Writing empty SARIF.'
-              echo '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"semgrep"}},"results":[]}]}'> semgrep.sarif
+              echo '{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"semgrep\"}},\"results\":[]}]}'> semgrep.sarif
             else
               echo "Running only on changed files…"
-              xargs -a changed_code.txt -r $CMD
+              TARGETS="$(tr '\n' ' ' < changed_code.txt)"
+              bash -lc "$CMD $TARGETS"
             fi
           else
-            echo "Running on full repo (baseline will ignore old findings if set)…"
-            bash -c "$CMD ."
+            echo "Running on full repo…"
+            bash -lc "$CMD ."
           fi
 
       - name: Upload SARIF to GitHub Security
@@ -133,6 +152,11 @@ jobs:
           name: semgrep-sarif
           path: semgrep.sarif
           retention-days: 7
+
+      - name: Ensure jq
+        if: always()
+        run: |
+          which jq || (sudo apt-get update -y && sudo apt-get install -y jq)
 
       - name: PR summary (top 50 findings)
         if: always()
