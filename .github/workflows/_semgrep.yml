@@ -116,30 +116,41 @@ jobs:
         shell: bash
         run: |
           set -e
-          BASELINE_FLAGS='${{ steps.bl.outputs.flags }}'
-          CMD="semgrep scan \
-            --config \"${{ inputs.config_path }}\" \
-            --config p/ci --config p/owasp-top-ten --config p/secrets \
-            --config p/javascript \
-            --config p/react \
-            --metrics=off \
-            --severity INFO \
-            $BASELINE_FLAGS \
-            --sarif --output semgrep.sarif"
-
+      
+          # 1) Construyo los args como ARRAY (para no perder flags)
+          ARGS=(scan
+            --config "${{ inputs.config_path }}"
+            --config p/ci
+            --config p/owasp-top-ten
+            --config p/secrets
+            --config p/javascript
+            --config p/react
+            --metrics=off
+            --severity INFO
+            --sarif --output semgrep.sarif
+          )
+      
+          # 2) Baseline (si corresponde)
+          if [ -n "${{ steps.bl.outputs.flags }}" ]; then
+            # shellcheck disable=SC2206
+            ARGS+=(${{ steps.bl.outputs.flags }})
+          fi
+      
+          # 3) Ejecutar en "solo cambiados" o en todo el repo
           if [ "${{ inputs.only_changed }}" = "true" ]; then
             if [ "${{ steps.changed.outputs.none }}" = "true" ]; then
               echo 'No changed code files. Writing empty SARIF.'
-              echo '{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"semgrep\"}},\"results\":[]}]}'> semgrep.sarif
+              echo '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"semgrep"}},"results":[]}]}'> semgrep.sarif
             else
-              echo "Running only on changed files…"
-              TARGETS="$(tr '\n' ' ' < changed_code.txt)"
-              bash -lc "$CMD $TARGETS"
+              mapfile -t TARGETS < changed_code.txt
+              echo "👉 Running only on changed files: ${TARGETS[*]}"
+              semgrep "${ARGS[@]}" "${TARGETS[@]}"
             fi
           else
-            echo "Running on full repo…"
-            bash -lc "$CMD ."
+            echo "👉 Running on full repo…"
+            semgrep "${ARGS[@]}" .
           fi
+          
       - name: contar reglas cargadas y targets
         run: |
           echo "Reglas (packs + config):"
