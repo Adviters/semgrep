@@ -1,6 +1,24 @@
 name: _semgrep
-on: { workflow_call: {} }
 
+on:
+  workflow_call:
+    inputs:
+      config_path:
+        description: Ruta del archivo de reglas Semgrep a usar
+        type: string
+        required: false
+        default: _shared_semgrep/.semgrep/semgrep.yml
+      severity:
+        description: Severidad mínima que debe fallar el job (INFO/WARNING/ERROR)
+        type: string
+        required: false
+        default: WARNING
+    secrets:
+      SEMGREP_READ_TOKEN:
+        description: PAT con read en Adviters/semgrep
+        required: true
+
+# Permisos del workflow (top-level)
 permissions:
   contents: read
 
@@ -9,31 +27,42 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      security-events: write
-      pull-requests: write
+      security-events: write   # subir SARIF a Security
+      pull-requests: write     # anotaciones opcionales
     steps:
-      - uses: actions/checkout@v4  # checkout del repo caller
+      - name: Checkout caller repo
+        uses: actions/checkout@v4
 
-      - name: Checkout shared semgrep config
+      - name: Checkout shared semgrep config (Adviters/semgrep)
         uses: actions/checkout@v4
         with:
           repository: Adviters/semgrep
           ref: main
           path: _shared_semgrep
-          token: ${{ secrets.SEMGREP_READ_TOKEN }}   # <- viene del caller
+          token: ${{ secrets.SEMGREP_READ_TOKEN }}
 
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.11' }
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
 
-      - run: python -m pip install --upgrade semgrep
+      - name: Install Semgrep
+        run: python -m pip install --upgrade semgrep
+
+      - name: Sanity check (config existe)
+        run: |
+          ls -la _shared_semgrep/.semgrep || true
+          test -f "${{ inputs.config_path }}"
 
       - name: Semgrep scan
         run: |
           semgrep scan \
-            --config _shared_semgrep/.semgrep/semgrep.yml \
-            --severity WARNING \
+            --config "${{ inputs.config_path }}" \
+            --severity "${{ inputs.severity }}" \
             --error \
             --sarif --output semgrep.sarif
 
-      - uses: github/codeql-action/upload-sarif@v3
-        with: { sarif_file: semgrep.sarif }
+      - name: Upload SARIF to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: semgrep.sarif
