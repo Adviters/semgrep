@@ -17,11 +17,11 @@ on:
         type: string
         required: false
         default: ""
-      # Analizar solo archivos cambiados del PR
+      # Si true, se recolectan archivos cambiados; si false, se ignora y se hace full scan
       only_changed:
         type: boolean
         required: false
-        default: false
+        default: true
     secrets:
       SEMGREP_READ_TOKEN:
         required: true
@@ -35,10 +35,10 @@ jobs:
     permissions:
       contents: read
       actions: read
-      pull-requests: write   # para comentar en el PR
-      issues: write          # la action usa el scope de issues para PR comments
-      checks: write          # para crear el check/summary
-      security-events: write # solo se usa si el repo es público (upload-sarif)
+      pull-requests: write   # comentar en el PR
+      issues: write          # scope para comments en PR
+      checks: write          # summary en Checks
+      security-events: write # sólo si el repo es público (upload-sarif)
 
     steps:
       - name: Checkout caller repo
@@ -65,7 +65,11 @@ jobs:
       - name: Validate Semgrep config
         run: semgrep --validate --config "${{ inputs.config_path }}"
 
-      # --- sólo si escaneamos archivos cambiados ---
+      # Limpia cualquier residuo de runs anteriores
+      - name: Cleanup prev diff files
+        run: rm -f changed.txt changed_code.txt || true
+
+      # Recolecta archivos cambiados (sólo si only_changed = true)
       - name: Collect changed code files
         id: changed
         if: ${{ inputs.only_changed }}
@@ -80,13 +84,15 @@ jobs:
           else
             git diff --name-only --diff-filter=AMRT HEAD~1...HEAD > changed.txt || true
           fi
-          # ajustá extensiones a tu stack
+          # Ajustá extensiones a tu stack
           grep -E '\.(js|jsx|ts|tsx|json|ya?ml|py|java|go|rb|php|c|cc|cpp|cs|kt|swift|scala|rs|html|css|dockerfile|Dockerfile)$' changed.txt > changed_code.txt || true
-          if [ ! -s changed_code.txt ]; then
-            echo "none=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "none=false" >> "$GITHUB_OUTPUT"
+          if [ -s changed_code.txt ]; then
             echo "Changed files:"; cat changed_code.txt
+            echo "none=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "No changed code files."
+            rm -f changed_code.txt || true
+            echo "none=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Resolve baseline flags
@@ -110,14 +116,12 @@ jobs:
             echo "flags=" >> "$GITHUB_OUTPUT"
           fi
 
-      # --- ESCANEO para reporte (incluye WARN & INFO) ---
+      # === ESCANEO principal (decide por presencia de changed_code.txt) ===
       - name: Semgrep scan (report)
         id: scan
         shell: bash
         run: |
           set -e
-      
-          # 1) Construyo los args como ARRAY (para no perder flags)
           ARGS=(scan
             --config "${{ inputs.config_path }}"
             --config p/ci
@@ -129,45 +133,22 @@ jobs:
             --severity INFO
             --sarif --output semgrep.sarif
           )
-      
-          # 2) Baseline (si corresponde)
+          # Baseline si corresponde
           if [ -n "${{ steps.bl.outputs.flags }}" ]; then
             # shellcheck disable=SC2206
             ARGS+=(${{ steps.bl.outputs.flags }})
           fi
-      
-          # 3) Ejecutar en "solo cambiados" o en todo el repo
-          if [ "${{ inputs.only_changed }}" = "true" ]; then
-            if [ "${{ steps.changed.outputs.none }}" = "true" ]; then
-              echo 'No changed code files. Writing empty SARIF.'
-              echo '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"semgrep"}},"results":[]}]}'> semgrep.sarif
-            else
-              mapfile -t TARGETS < changed_code.txt
-              echo "👉 Running only on changed files: ${TARGETS[*]}"
-              semgrep "${ARGS[@]}" "${TARGETS[@]}"
-            fi
+          # Decide por archivo, no por boolean
+          if [ -s changed_code.txt ]; then
+            mapfile -t TARGETS < changed_code.txt
+            echo "👉 Running only on changed files: ${TARGETS[*]}"
+            semgrep "${ARGS[@]}" "${TARGETS[@]}"
           else
             echo "👉 Running on full repo…"
             semgrep "${ARGS[@]}" .
           fi
-          
-      - name: contar reglas cargadas y targets
-        run: |
-          echo "Reglas (packs + config):"
-          semgrep scan \
-            --config "${{ inputs.config_path }}" \
-            --config p/ci --config p/owasp-top-ten --config p/secrets \
-            --config p/javascript --config p/react \
-            --dryrun --json > semgrep.dry.json
-          echo "Total reglas:" $(jq '.rules | length' semgrep.dry.json)
-          echo "Targets esperados:"
-          if [ "${{ inputs.only_changed }}" = "true" ] && [ -s changed_code.txt ]; then
-            cat changed_code.txt
-          else
-            git ls-files | grep -E '\.(js|jsx|ts|tsx)$' || true
-          fi
 
-      # subir a Security sólo si el repo NO es privado (o si tienen GHAS)
+      # Subir a Security sólo si el repo NO es privado (o si tienen GHAS)
       - name: Upload SARIF to GitHub Security
         if: always() && !github.event.repository.private
         continue-on-error: true
@@ -185,7 +166,7 @@ jobs:
           path: semgrep.sarif
           retention-days: 7
 
-      # --- Comentario en el PR a partir del SARIF (no requiere GHAS) ---
+      # Comentario en el PR a partir del SARIF (no requiere GHAS)
       - name: Post SARIF findings as PR comment
         if: always() && github.event_name == 'pull_request'
         uses: sett-and-hive/sarif-to-comment-action@v2.0.1
@@ -198,7 +179,7 @@ jobs:
           title: "Semgrep results"
           dry-run: false
 
-      # --- Summary con WARN/INFO en Checks ---
+      # Summary con WARN/INFO en Checks
       - name: Ensure jq
         if: always()
         run: |
@@ -221,7 +202,7 @@ jobs:
           ' semgrep.sarif 2>/dev/null | head -n 50 \
           | awk -F'\t' '{printf("| %s | %s | %s:%s | %s |\n",$1,$2,$3,$4,$5)}' >> $GITHUB_STEP_SUMMARY
 
-      # --- Gate del pipeline por umbral deseado ---
+      # Gate del pipeline por umbral deseado
       - name: Gate by fail_severity
         if: ${{ inputs.fail_severity != 'NONE' }}
         shell: bash
