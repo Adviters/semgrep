@@ -68,7 +68,27 @@ jobs:
           --error \
           --sarif --output semgrep.sarif
 
-      - name: Upload SARIF to GitHub Security
-        uses: github/codeql-action/upload-sarif@v3
+      - name: Upload SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          sarif_file: semgrep.sarif
+          name: semgrep-sarif
+          path: semgrep.sarif
+          retention-days: 7
+      
+      - name: PR summary (top 50 findings)
+        if: always()
+        run: |
+          echo "### Semgrep findings (top 50)\n" >> $GITHUB_STEP_SUMMARY
+          echo "| level | rule | file:line | message |" >> $GITHUB_STEP_SUMMARY
+          echo "|---|---|---|---|" >> $GITHUB_STEP_SUMMARY
+          jq -r '
+            .runs[].results[] |
+            [.level,
+             .ruleId,
+             (.locations[0].physicalLocation.artifactLocation.uri),
+             (.locations[0].physicalLocation.region.startLine|tostring),
+             (.message.text|gsub("\n";" "))]
+            | @tsv
+          ' semgrep.sarif | head -n 50 \
+          | awk -F'\t' '{printf("| %s | %s | %s:%s | %s |\n",$1,$2,$3,$4,$5)}' >> $GITHUB_STEP_SUMMARY
