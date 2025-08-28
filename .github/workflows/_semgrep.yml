@@ -7,17 +7,17 @@ on:
         type: string
         required: false
         default: _shared_semgrep/.semgrep/semgrep.yml
-      # Umbral para cortar el job (ERROR / WARNING / NONE)
+      # Umbral que CORTA el job (ERROR / WARNING / NONE)
       fail_severity:
         type: string
         required: false
         default: ERROR
-      # Rama base para baseline (ej.: main/develop). Si vacío usa github.base_ref.
+      # Rama base para baseline (si vacío usa github.base_ref)
       baseline_ref:
         type: string
         required: false
         default: ""
-      # Escanear solo archivos cambiados del PR
+      # Analizar solo archivos cambiados del PR
       only_changed:
         type: boolean
         required: false
@@ -35,9 +35,10 @@ jobs:
     permissions:
       contents: read
       actions: read
-      pull-requests: write
-      checks: write
-      security-events: write
+      pull-requests: write   # para comentar en el PR
+      issues: write          # la action usa el scope de issues para PR comments
+      checks: write          # para crear el check/summary
+      security-events: write # solo se usa si el repo es público (upload-sarif)
 
     steps:
       - name: Checkout caller repo
@@ -64,7 +65,7 @@ jobs:
       - name: Validate Semgrep config
         run: semgrep --validate --config "${{ inputs.config_path }}"
 
-      # Solo si queremos escanear archivos cambiados
+      # --- sólo si escaneamos archivos cambiados ---
       - name: Collect changed code files
         id: changed
         if: ${{ inputs.only_changed }}
@@ -79,7 +80,7 @@ jobs:
           else
             git diff --name-only --diff-filter=AMRT HEAD~1...HEAD > changed.txt || true
           fi
-          # Ajustá extensiones a tu stack
+          # ajustá extensiones a tu stack
           grep -E '\.(js|jsx|ts|tsx|json|ya?ml|py|java|go|rb|php|c|cc|cpp|cs|kt|swift|scala|rs|html|css|dockerfile|Dockerfile)$' changed.txt > changed_code.txt || true
           if [ ! -s changed_code.txt ]; then
             echo "none=true" >> "$GITHUB_OUTPUT"
@@ -109,7 +110,7 @@ jobs:
             echo "flags=" >> "$GITHUB_OUTPUT"
           fi
 
-      # --- ESCANEO PARA REPORTE (incluye WARN & INFO) ---
+      # --- ESCANEO para reporte (incluye WARN & INFO) ---
       - name: Semgrep scan (report)
         id: scan
         shell: bash
@@ -138,7 +139,7 @@ jobs:
             bash -lc "$CMD ."
           fi
 
-      # Subida a "Security → Code scanning" solo si el repo NO es privado (o si tenés GHAS)
+      # subir a Security sólo si el repo NO es privado (o si tienen GHAS)
       - name: Upload SARIF to GitHub Security
         if: always() && !github.event.repository.private
         continue-on-error: true
@@ -148,7 +149,6 @@ jobs:
         env:
           CODEQL_ACTION_DISABLE_TELEMETRY: true
 
-      # Artifact descargable
       - name: Upload SARIF artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -157,18 +157,20 @@ jobs:
           path: semgrep.sarif
           retention-days: 7
 
-      # Anotar el PR con el SARIF (no requiere GHAS)
-      - name: Annotate PR from SARIF (reviewdog)
-        if: always()
-        uses: reviewdog/action-sarif@v1
+      # --- Comentario en el PR a partir del SARIF (no requiere GHAS) ---
+      - name: Post SARIF findings as PR comment
+        if: always() && github.event_name == 'pull_request'
+        uses: sett-and-hive/sarif-to-comment-action@v2.0.1
         with:
-          sarif_file: semgrep.sarif
-          reporter: github-pr-check
-          filter_mode: diff_context
-          level: warning
-          fail_on_error: "false"
+          token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          branch: ${{ github.head_ref }}
+          pr-number: ${{ github.event.number }}
+          sarif-file: semgrep.sarif
+          title: "Semgrep results"
+          dry-run: false
 
-      # Resumen en la pestaña "Checks" (verá errores + warnings)
+      # --- Summary con WARN/INFO en Checks ---
       - name: Ensure jq
         if: always()
         run: |
@@ -191,7 +193,7 @@ jobs:
           ' semgrep.sarif 2>/dev/null | head -n 50 \
           | awk -F'\t' '{printf("| %s | %s | %s:%s | %s |\n",$1,$2,$3,$4,$5)}' >> $GITHUB_STEP_SUMMARY
 
-      # --- CORTE DEL PIPELINE POR UMBRAL (usando el SARIF) ---
+      # --- Gate del pipeline por umbral deseado ---
       - name: Gate by fail_severity
         if: ${{ inputs.fail_severity != 'NONE' }}
         shell: bash
@@ -207,7 +209,6 @@ jobs:
           }
           THRESH="${{ inputs.fail_severity }}"
           thr=$(map_lvl "$THRESH")
-          # máximo nivel presente en el SARIF
           max=$(jq -r '[.runs[].results[]?.level // empty] | map(ascii_downcase) | map( if .=="note" then "info" else . end ) | map( if .=="warning" then 2 elif .=="error" then 3 elif .=="info" then 1 else 0 end ) | max // 0' semgrep.sarif)
           echo "Max level in SARIF: $max  | Threshold: $thr ($THRESH)"
           if [ "$max" -ge "$thr" ]; then
