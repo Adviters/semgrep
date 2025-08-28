@@ -7,17 +7,17 @@ on:
         type: string
         required: false
         default: _shared_semgrep/.semgrep/semgrep.yml
-      # Nivel que corta el job (INFO/WARNING/ERROR/NONE)
+      # Umbral para cortar el job (ERROR / WARNING / NONE)
       fail_severity:
         type: string
         required: false
         default: ERROR
-      # Rama base para baseline (ej.: main/develop). Si no viene, usa github.base_ref.
+      # Rama base para baseline (ej.: main/develop). Si vacío usa github.base_ref.
       baseline_ref:
         type: string
         required: false
         default: ""
-      # Escanear solo archivos cambiados en el PR
+      # Escanear solo archivos cambiados del PR
       only_changed:
         type: boolean
         required: false
@@ -28,16 +28,16 @@ on:
 
 permissions:
   contents: read
-  actions: read  
 
 jobs:
   run:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      security-events: write
+      actions: read
       pull-requests: write
-      actions: read  
+      checks: write
+      security-events: write
 
     steps:
       - name: Checkout caller repo
@@ -79,7 +79,7 @@ jobs:
           else
             git diff --name-only --diff-filter=AMRT HEAD~1...HEAD > changed.txt || true
           fi
-          # Filtrar extensiones típicas (ajustá a tu stack)
+          # Ajustá extensiones a tu stack
           grep -E '\.(js|jsx|ts|tsx|json|ya?ml|py|java|go|rb|php|c|cc|cpp|cs|kt|swift|scala|rs|html|css|dockerfile|Dockerfile)$' changed.txt > changed_code.txt || true
           if [ ! -s changed_code.txt ]; then
             echo "none=true" >> "$GITHUB_OUTPUT"
@@ -99,10 +99,8 @@ jobs:
             echo "flags=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-
           git fetch origin "$BASE":"refs/remotes/origin/$BASE" || true
           MB="$(git merge-base HEAD "origin/$BASE" || echo "")"
-
           if semgrep scan --help 2>&1 | grep -q -- '--baseline-ref'; then
             echo "flags=--baseline-ref origin/$BASE" >> "$GITHUB_OUTPUT"
           elif [ -n "$MB" ]; then
@@ -111,20 +109,19 @@ jobs:
             echo "flags=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Semgrep scan
+      # --- ESCANEO PARA REPORTE (incluye WARN & INFO) ---
+      - name: Semgrep scan (report)
         id: scan
         shell: bash
         run: |
           set -e
-          [ "${{ inputs.fail_severity }}" = "NONE" ] && ERRFLAG="" || ERRFLAG="--error"
           BASELINE_FLAGS='${{ steps.bl.outputs.flags }}'
-
           CMD="semgrep scan \
             --config \"${{ inputs.config_path }}\" \
             --config p/ci --config p/owasp-top-ten --config p/secrets \
             --metrics=off \
-            --severity \"${{ inputs.fail_severity }}\" \
-            $ERRFLAG $BASELINE_FLAGS \
+            --severity INFO \
+            $BASELINE_FLAGS \
             --sarif --output semgrep.sarif"
 
           if [ "${{ inputs.only_changed }}" = "true" ]; then
@@ -141,12 +138,17 @@ jobs:
             bash -lc "$CMD ."
           fi
 
+      # Subida a "Security → Code scanning" solo si el repo NO es privado (o si tenés GHAS)
       - name: Upload SARIF to GitHub Security
-        if: always()
+        if: always() && !github.event.repository.private
+        continue-on-error: true
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: semgrep.sarif
+        env:
+          CODEQL_ACTION_DISABLE_TELEMETRY: true
 
+      # Artifact descargable
       - name: Upload SARIF artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -155,6 +157,18 @@ jobs:
           path: semgrep.sarif
           retention-days: 7
 
+      # Anotar el PR con el SARIF (no requiere GHAS)
+      - name: Annotate PR from SARIF (reviewdog)
+        if: always()
+        uses: reviewdog/action-sarif@v1
+        with:
+          sarif_file: semgrep.sarif
+          reporter: github-pr-check
+          filter_mode: diff_context
+          level: warning
+          fail_on_error: "false"
+
+      # Resumen en la pestaña "Checks" (verá errores + warnings)
       - name: Ensure jq
         if: always()
         run: |
@@ -176,3 +190,29 @@ jobs:
             | @tsv
           ' semgrep.sarif 2>/dev/null | head -n 50 \
           | awk -F'\t' '{printf("| %s | %s | %s:%s | %s |\n",$1,$2,$3,$4,$5)}' >> $GITHUB_STEP_SUMMARY
+
+      # --- CORTE DEL PIPELINE POR UMBRAL (usando el SARIF) ---
+      - name: Gate by fail_severity
+        if: ${{ inputs.fail_severity != 'NONE' }}
+        shell: bash
+        run: |
+          set -e
+          map_lvl() {
+            case "$1" in
+              ERROR|error) echo 3;;
+              WARNING|warning) echo 2;;
+              INFO|info|note|NOTE) echo 1;;
+              *) echo 0;;
+            esac
+          }
+          THRESH="${{ inputs.fail_severity }}"
+          thr=$(map_lvl "$THRESH")
+          # máximo nivel presente en el SARIF
+          max=$(jq -r '[.runs[].results[]?.level // empty] | map(ascii_downcase) | map( if .=="note" then "info" else . end ) | map( if .=="warning" then 2 elif .=="error" then 3 elif .=="info" then 1 else 0 end ) | max // 0' semgrep.sarif)
+          echo "Max level in SARIF: $max  | Threshold: $thr ($THRESH)"
+          if [ "$max" -ge "$thr" ]; then
+            echo "Failing because findings meet/exceed $THRESH"
+            exit 1
+          else
+            echo "No findings at or above $THRESH — passing."
+          fi
