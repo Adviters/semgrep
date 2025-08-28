@@ -1,4 +1,3 @@
-# .github/workflows/_semgrep.yml
 name: _semgrep
 on: { workflow_call: {} }
 
@@ -13,7 +12,7 @@ jobs:
       security-events: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v4   # checkout del repo caller
+      - uses: actions/checkout@v4  # checkout del repo caller
 
       - name: Checkout shared semgrep config
         uses: actions/checkout@v4
@@ -21,7 +20,7 @@ jobs:
           repository: Adviters/semgrep
           ref: main
           path: _shared_semgrep
-          token: ${{ secrets.SEMGREP_READ_TOKEN }}  # <-- clave
+          token: ${{ secrets.SEMGREP_READ_TOKEN }}   # <- viene del caller
 
       - uses: actions/setup-python@v5
         with: { python-version: '3.11' }
