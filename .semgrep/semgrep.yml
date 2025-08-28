@@ -1,7 +1,5 @@
 # .semgrep/semgrep.yml
-# Reglas custom de Adviters para JS/TS/React/Node
-# Sugerencia: mantené este archivo corto (solo custom org) y combiná packs
-# públicos desde el workflow con --config p/ci --config p/owasp-top-ten --config p/secrets
+# Reglas custom Adviters (JS/TS/React/Node). Sin "reglas meta" ni claves no soportadas.
 
 rules:
   # === Seguridad (DOM / XSS) ===
@@ -9,11 +7,10 @@ rules:
     message: Evitá `dangerouslySetInnerHTML` (riesgo XSS). Usá sanitización o renderizado seguro.
     severity: ERROR
     languages: [javascript, typescript, jsx, tsx]
-    patterns:
-      - pattern: <... dangerouslySetInnerHTML={...} ... />
+    pattern: <... dangerouslySetInnerHTML={...} ... />
 
   - id: dom-innerhtml-assignment
-    message: No asignes a `.innerHTML` (riesgo XSS). Usá `.textContent` o sanitizá la entrada.
+    message: No asignes a `.innerHTML` ni `insertAdjacentHTML` (riesgo XSS). Usá `.textContent` o sanitizá la entrada.
     severity: ERROR
     languages: [javascript, typescript]
     pattern-either:
@@ -24,13 +21,13 @@ rules:
     message: Evitá `eval()` (ejecución arbitraria / XSS / perf).
     severity: ERROR
     languages: [javascript, typescript]
-    pattern: eval($X)
+    pattern: eval(...)
 
   - id: fetch-over-http
     message: Requests HTTP inseguros. Usá HTTPS.
     severity: WARNING
     languages: [javascript, typescript]
-    pattern: fetch("http://"...)
+    pattern: fetch("http://" ...)
 
   # === Node: ejecución de comandos ===
   - id: child-process-exec-tainted
@@ -45,23 +42,21 @@ rules:
           - pattern: execSync($CMD, ...)
       - metavariable-pattern:
           metavariable: $CMD
-          pattern-regex: .*(req\.|process\.env|user|param|body|query|args).*
+          pattern-regex: (?i)(req\.|process\.env|user|param|body|query|args)
 
-  # === SQL concatenado (simple heurística) ===
+  # === SQL concatenado (heurística simple) ===
   - id: sql-string-concat
     message: Posible SQL inyección por concatenación de strings. Usá parámetros/ORM.
     severity: ERROR
     languages: [javascript, typescript]
-    patterns:
-      - pattern-regex: (?i)(select|update|delete|insert).*\+.*(from|where|values)
+    pattern-regex: (?i)(select|update|delete|insert).*\+.*(from|where|values)
 
   # === Secretos / credenciales hardcodeadas (heurísticas) ===
   - id: hardcoded-jwt-secret
     message: Evitá secretos JWT hardcodeados. Usá variables de entorno/secret manager.
     severity: ERROR
     languages: [javascript, typescript]
-    patterns:
-      - pattern-regex: (?i)(jwt|secret|token).*=.*['"][A-Za-z0-9_\-=\./]{16,}['"]
+    pattern-regex: (?i)(jwt|secret|token)\s*[:=]\s*['"][A-Za-z0-9_\-=\./]{16,}['"]
 
   - id: hardcoded-api-key-common
     message: Posible API key hardcodeada. Mover a secretos/ENV.
@@ -71,7 +66,7 @@ rules:
 
   # === Smells / calidad ===
   - id: no-console-in-src
-    message: Evitá `console.*` en código de producción (dejar logs en debug o logger).
+    message: Evitá `console.*` en código de producción (usar logger/niveles).
     severity: WARNING
     languages: [javascript, typescript, jsx, tsx]
     paths:
@@ -82,18 +77,16 @@ rules:
         - src/**/*.spec.*
         - src/**/*.test.*
     pattern-either:
-      - pattern: console.log($X)
-      - pattern: console.error($X)
-      - pattern: console.warn($X)
-      - pattern: console.debug($X)
+      - pattern: console.log(...)
+      - pattern: console.error(...)
+      - pattern: console.warn(...)
+      - pattern: console.debug(...)
 
   - id: react-unsafe-html-parser
     message: Evitá parsear HTML sin sanitizar en React.
     severity: WARNING
     languages: [javascript, typescript, jsx, tsx]
-    pattern-either:
-      - pattern: DOMParser().parseFromString($X, "text/html")
-      - pattern: new DOMParser().parseFromString($X, "text/html")
+    pattern: new DOMParser().parseFromString($X, "text/html")
 
   # === Importaciones grandes (performance bundle) ===
   - id: lodash-whole-import
@@ -108,24 +101,9 @@ rules:
     languages: [javascript, typescript]
     pattern: import moment from 'moment'
 
-  # === Node: config insegura en Express ===
+  # === Node/Express: cabecera de stack ===
   - id: express-x-powered-by
     message: Deshabilitá `x-powered-by` en Express (exposición de stack).
     severity: WARNING
     languages: [javascript, typescript]
     pattern: app.set('x-powered-by', true)
-
-  # === Paths a excluir globalmente (builds, deps, etc.) ===
-  - id: global-excludes
-    message: (meta) exclusiones globales para acelerar el scan
-    severity: INFO
-    languages: [generic]
-    path-exclude:
-      - node_modules/**
-      - dist/**
-      - build/**
-      - .next/**
-      - coverage/**
-      - vendor/**
-      - .git/**
-      - '**/*.min.js'
