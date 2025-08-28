@@ -1,4 +1,4 @@
-name: _semgrep-reusable
+name: _semgrep
 on:
   workflow_call:
 
