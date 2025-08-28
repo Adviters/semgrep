@@ -1,4 +1,4 @@
-name: _semgrep
+name: semgrep
 on:
   workflow_call:
 
