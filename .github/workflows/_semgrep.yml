@@ -120,6 +120,8 @@ jobs:
           CMD="semgrep scan \
             --config \"${{ inputs.config_path }}\" \
             --config p/ci --config p/owasp-top-ten --config p/secrets \
+            --config p/javascript \
+            --config p/react \
             --metrics=off \
             --severity INFO \
             $BASELINE_FLAGS \
