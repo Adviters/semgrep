@@ -171,18 +171,18 @@ jobs:
           retention-days: 7
 
       # Comentario en el PR a partir del SARIF (no requiere GHAS)
-      - name: Post SARIF findings as PR comment
-        if: always() && github.event_name == 'pull_request'
-        uses: Adviters/sarif-to-comment-action@v2.0.2
-        # uses: sett-and-hive/sarif-to-comment-action@v2.0.1
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          repository: ${{ github.repository }}
-          branch: ${{ github.head_ref }}
-          pr-number: ${{ github.event.number }}
-          sarif-file: semgrep.sarif
-          title: "Semgrep results"
-          dry-run: false
+      # - name: Post SARIF findings as PR comment
+      #   if: always() && github.event_name == 'pull_request'
+      #   uses: Adviters/sarif-to-comment-action@v2.0.2
+      #   # uses: sett-and-hive/sarif-to-comment-action@v2.0.1
+      #   with:
+      #     token: ${{ secrets.GITHUB_TOKEN }}
+      #     repository: ${{ github.repository }}
+      #     branch: ${{ github.head_ref }}
+      #     pr-number: ${{ github.event.number }}
+      #     sarif-file: semgrep.sarif
+      #     title: "Semgrep results"
+      #     dry-run: false
 
       # Summary con WARN/INFO en Checks
       - name: Ensure jq
