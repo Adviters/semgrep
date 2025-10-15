@@ -2,7 +2,7 @@
 # Reglas custom Adviters (JS/TS/React/Node)
 
 rules:
-  # === Seguridad (DOM / XSS) ===
+  # === Seguridad (DOM / XSS) ==
   - id: react-dangerously-set-inner-html
     message: Evitá `dangerouslySetInnerHTML` (riesgo XSS). Usá sanitización o renderizado seguro.
     severity: ERROR
@@ -107,3 +107,9 @@ rules:
     severity: WARNING
     languages: [javascript, typescript]
     pattern: app.set('x-powered-by', true)
+
+  - id: forbidden.console-log
+    message: "Evitar console.log en producción."
+    severity: WARNING
+    languages: [javascript, typescript]
+    pattern: console.log(...)
