@@ -24,10 +24,10 @@ Incluye reglas community + packs para **JS/TS/React**, soporta **baseline** (rev
 
 ## ✅ Requisitos
 
-- **PAT** con lectura al repo de reglas compartidas (ej. `Adviters/semgrep`) guardado como **`SEMGREP_READ_TOKEN`** (repo/ambiente/org).  
-  Alcance sugerido: `repo:read`.
+- El repo de reglas compartidas (`Adviters/semgrep`) tiene que ser **público** para que el job pueda clonarlo sin PAT.
 - Archivo de reglas por defecto en el repo compartido:
   - `_shared_semgrep/.semgrep/semgrep.yml` (personalizable vía `config_path`).
+- `SEMGREP_READ_TOKEN` ya no se usa. Si un caller todavía lo envía, el workflow lo acepta y lo ignora.
 
 > En repos **privados** sin GHAS, el upload a *Code scanning* se salta sin romper el pipeline. Igual tendrás comentario, summary y artifact.
 
@@ -86,8 +86,6 @@ jobs:
       issues: write
       checks: write
       security-events: write
-    secrets:
-      SEMGREP_READ_TOKEN: ${{ secrets.SEMGREP_READ_TOKEN }}
     with:
       # Uso diario (ruido bajo)
       fail_severity: ERROR
@@ -199,7 +197,7 @@ Con `only_changed: true` debería reportarlo; si no, corré una vez en **full sc
   y confirmá que el log diga **“Running on full repo…”** con **>160 rules**.
 
 - **`--validate` falla (no encuentra config)**:  
-  Revisá `config_path` y el checkout del repo de reglas con `SEMGREP_READ_TOKEN`.
+  Revisá `config_path` y que el checkout de `Adviters/semgrep` haya podido clonar el repo (tiene que ser público).
 
 ---
 

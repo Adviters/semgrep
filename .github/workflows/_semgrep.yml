@@ -23,8 +23,9 @@ on:
         required: false
         default: true
     secrets:
+      # Optional and unused: kept so existing callers that still pass it do not fail.
       SEMGREP_READ_TOKEN:
-        required: true
+        required: false
 
 permissions:
   contents: read
@@ -52,7 +53,6 @@ jobs:
           repository: Adviters/semgrep
           ref: main
           path: _shared_semgrep
-          token: ${{ secrets.SEMGREP_READ_TOKEN }}
 
       - name: Setup Python
         uses: actions/setup-python@v5
